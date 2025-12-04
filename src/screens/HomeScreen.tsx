@@ -1,5 +1,5 @@
-import React, { useState, useCallback } from 'react';
-import { View, StyleSheet, Text, TouchableOpacity, Dimensions } from 'react-native';
+import React, { useState, useCallback, useEffect } from 'react';
+import { View, StyleSheet, Text, TouchableOpacity, Dimensions, ActivityIndicator, Platform, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
@@ -10,20 +10,29 @@ import Animated, {
     interpolate,
     Extrapolation,
     withTiming,
-    withSequence,
-    withDelay,
     FadeInUp,
     FadeOutUp
 } from 'react-native-reanimated';
-import { Heart, X, Home, Settings, CheckCircle } from 'lucide-react-native';
+import { Heart, X, Home, Settings, CheckCircle, RefreshCw } from 'lucide-react-native';
 import { PropertyCard } from '../components/PropertyCard';
-import { MOCK_PROPERTIES } from '../data/mockData';
 import { Property } from '../types';
+
+const getApiUrl = () => {
+    if (Platform.OS === 'android') {
+        return 'http://10.0.2.2:5000/properties';
+    }
+
+    return 'http://localhost:5000/properties';
+};
+
+const API_URL = getApiUrl();
 
 const { width } = Dimensions.get('window');
 const SWIPE_THRESHOLD = width * 0.25;
 
 export const HomeScreen: React.FC = () => {
+    const [properties, setProperties] = useState<Property[]>([]);
+    const [loading, setLoading] = useState(true);
     const [currentIndex, setCurrentIndex] = useState(0);
     const [likedList, setLikedList] = useState<Property[]>([]);
     const [dislikedList, setDislikedList] = useState<Property[]>([]);
@@ -36,8 +45,53 @@ export const HomeScreen: React.FC = () => {
     const nextCardScale = useSharedValue(0.95);
     const nextCardOpacity = useSharedValue(0.5);
 
-    const currentProperty = MOCK_PROPERTIES[currentIndex];
-    const nextProperty = MOCK_PROPERTIES[currentIndex + 1];
+    // Fetch Data on Mount
+    useEffect(() => {
+        fetchProperties();
+    }, []);
+
+    const fetchProperties = async () => {
+        setLoading(true);
+        try {
+            console.log(`Fetching from: ${API_URL}`);
+            const response = await fetch(API_URL);
+            const data = await response.json();
+
+            if (data && data.length > 0) {
+                // Ensure IDs are unique strings or numbers for React keys
+                const validData = data.filter((p: any) => p.title !== "Unknown Title");
+                setProperties(validData);
+                setIsFinished(false);
+                setCurrentIndex(0);
+                setLikedList([]);
+                setDislikedList([]);
+            } else {
+                console.log("No data found or empty array returned");
+            }
+        } catch (error) {
+            console.error("Error fetching properties:", error);
+            setAiMessage("Connection Error. Is the backend running?");
+            setTimeout(() => setAiMessage(""), 3000);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const triggerRefresh = async () => {
+        setLoading(true);
+        try {
+            // Call the refresh endpoint to force a new scrape
+            const refreshUrl = API_URL.replace('/properties', '/refresh');
+            await fetch(refreshUrl);
+            await fetchProperties();
+        } catch (error) {
+            console.error("Refresh failed", error);
+            setLoading(false);
+        }
+    };
+
+    const currentProperty = properties[currentIndex];
+    const nextProperty = properties[currentIndex + 1];
 
     // AI Feedback Logic
     const triggerAiFeedback = useCallback(() => {
@@ -54,7 +108,7 @@ export const HomeScreen: React.FC = () => {
     }, []);
 
     const handleSwipeComplete = useCallback((direction: 'left' | 'right') => {
-        const property = MOCK_PROPERTIES[currentIndex];
+        const property = properties[currentIndex];
 
         if (direction === 'right') {
             setLikedList(prev => [...prev, property]);
@@ -68,12 +122,12 @@ export const HomeScreen: React.FC = () => {
         nextCardScale.value = 0.95;
         nextCardOpacity.value = 0.5;
 
-        if (currentIndex >= MOCK_PROPERTIES.length - 1) {
+        if (currentIndex >= properties.length - 1) {
             setIsFinished(true);
         } else {
             setCurrentIndex(prev => prev + 1);
         }
-    }, [currentIndex, triggerAiFeedback]);
+    }, [currentIndex, properties, triggerAiFeedback]);
 
     const swipe = Gesture.Pan()
         .onUpdate((event) => {
@@ -141,42 +195,56 @@ export const HomeScreen: React.FC = () => {
         });
     };
 
+    if (loading) {
+        return (
+            <SafeAreaView style={[styles.container, styles.center]}>
+                <ActivityIndicator size="large" color="#2563eb" />
+                <Text style={{ marginTop: 16, color: '#666', fontSize: 16 }}>Finding Homes...</Text>
+                <Text style={{ marginTop: 8, color: '#999', fontSize: 12 }}>Connecting to {API_URL}</Text>
+            </SafeAreaView>
+        );
+    }
+
     if (isFinished) {
         return (
             <SafeAreaView style={styles.container}>
+                {/* Finished Container */}
                 <View style={styles.finishedContainer}>
                     <View style={styles.checkCircle}>
                         <CheckCircle size={40} color="#16a34a" />
                     </View>
                     <Text style={styles.finishedTitle}>All Caught Up!</Text>
                     <Text style={styles.finishedSubtitle}>
-                        You've rated {MOCK_PROPERTIES.length} properties. Our AI has analyzed your preferences.
+                        You've rated {properties.length} properties.
                     </Text>
 
+                    {/* Liked Container */}
                     <View style={styles.likedContainer}>
                         <View style={styles.likedHeader}>
                             <Heart size={16} color="#ec4899" fill="#ec4899" />
                             <Text style={styles.likedTitle}>Liked Properties ({likedList.length})</Text>
                         </View>
-                        {likedList.length > 0 ? (
-                            likedList.map(p => (
-                                <View key={p.id} style={styles.likedItem}>
-                                    <Text style={styles.likedItemText}>{p.title} - <Text style={{ fontWeight: 'bold' }}>{p.price}</Text></Text>
-                                </View>
-                            ))
-                        ) : (
-                            <Text style={styles.emptyText}>No properties liked yet.</Text>
-                        )}
+
+                        <ScrollView style={styles.likedListScroll} showsVerticalScrollIndicator={true}>
+                            {likedList.length > 0 ? (
+                                likedList.map((p, idx) => (
+                                    <View key={`${p.id}-${idx}`} style={styles.likedItem}>
+                                        <Text style={styles.likedItemText} numberOfLines={1}>
+                                            {p.title}
+                                        </Text>
+                                        <Text style={{ fontSize: 12, color: '#666' }}>{p.price} - {p.layout}</Text>
+                                    </View>
+                                ))
+                            ) : (
+                                <Text style={styles.emptyText}>No properties liked yet.</Text>
+                            )}
+                        </ScrollView>
                     </View>
 
+                    {/* Restart Button */}
                     <TouchableOpacity
                         style={styles.restartButton}
-                        onPress={() => {
-                            setIsFinished(false);
-                            setCurrentIndex(0);
-                            setLikedList([]);
-                            setDislikedList([]);
-                        }}
+                        onPress={fetchProperties}
                     >
                         <Text style={styles.restartButtonText}>Start Over</Text>
                     </TouchableOpacity>
@@ -194,7 +262,9 @@ export const HomeScreen: React.FC = () => {
                         <Home size={24} color="#2563eb" />
                         <Text style={styles.logoText}>HomeFinder</Text>
                     </View>
-                    <Settings size={24} color="#9ca3af" />
+                    <TouchableOpacity onPress={triggerRefresh} style={{ padding: 8 }}>
+                        <RefreshCw size={24} color="#9ca3af" />
+                    </TouchableOpacity>
                 </View>
 
                 {/* AI Toast */}
@@ -247,7 +317,7 @@ export const HomeScreen: React.FC = () => {
                         style={[styles.button, styles.likeButton]}
                         onPress={() => handleButtonPress('right')}
                     >
-                        <Heart size={32} color="white" fill="currentColor" strokeWidth={2.5} />
+                        <Heart size={32} color="white" fill="#fff" strokeWidth={2.5} />
                     </TouchableOpacity>
                 </View>
             </SafeAreaView>
@@ -259,6 +329,10 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: '#f3f4f6',
+    },
+    center: {
+        justifyContent: 'center',
+        alignItems: 'center',
     },
     header: {
         flexDirection: 'row',
@@ -419,6 +493,8 @@ const styles = StyleSheet.create({
         borderRadius: 16,
         padding: 16,
         marginBottom: 24,
+        maxHeight: 400,
+        flex: 1,
     },
     likedHeader: {
         flexDirection: 'row',
@@ -431,14 +507,18 @@ const styles = StyleSheet.create({
         color: '#374151',
         marginLeft: 8,
     },
+    likedListScroll: {
+    },
     likedItem: {
-        paddingVertical: 8,
+        paddingVertical: 12,
         borderBottomWidth: 1,
         borderBottomColor: '#f3f4f6',
     },
     likedItemText: {
         fontSize: 14,
-        color: '#4b5563',
+        fontWeight: '500',
+        color: '#374151',
+        marginBottom: 2,
     },
     emptyText: {
         fontSize: 14,

@@ -33,7 +33,9 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({ property }) => {
                 {/* Price & Fee Overlay */}
                 <View style={styles.priceContainer}>
                     <Text style={styles.price}>{property.price}</Text>
-                    <Text style={styles.adminFee}>Fee: {property.adminFee}</Text>
+                    {property.adminFee !== "-" && (
+                        <Text style={styles.adminFee}>Fee: {property.adminFee}</Text>
+                    )}
                 </View>
             </View>
 
